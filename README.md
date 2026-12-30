@@ -1,4 +1,7 @@
 # Cat Cursor
+**Fork authors:** [bloxactik](https://github.com/bloxactik) and OpenAI Codex.
+
+**Original project:** [Cat Cursor](https://github.com/brockettdesign/cat-cursor) by brockettdesign.
 
 Your mouse pointer, replaced by a little cat that runs after your mouse. Or a fox. Or a bunny.
 
