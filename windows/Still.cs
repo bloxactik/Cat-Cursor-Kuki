@@ -15,9 +15,11 @@ static class Still
     {
         bool pic = s.animal == Animal.picture;
         var f = Rig.Build(a.pose, s, a.heading + a.spin, a.eyes, a.act == Act.loading ? M.frac(a.time * 1.1f) : -1, a.time);
+        if (a.toyShow > .02f && !pic) f.toyActor = a;
+        Whiskers.Prepare(f,a,s);Coat.Prepare(f,a,s);
         if (pic) to.Clear(); else Renderer.Shared.Draw(f, to, scale, ox, oy);
         if (!pic && !bones && !Effects.Active(a)) return;
-        using (var g = Graphics.FromImage(to.bmp)) { Effects.Setup(g, to.h, scale, ox, oy); if (pic) Sticker.Draw(g, a, s); Effects.Draw(g, a, f, s, bones && !pic); }
+        using (var g = Graphics.FromImage(to.bmp)) { Effects.Setup(g, to.h, scale, ox, oy); if (pic) { if(a.toyShow>.02f) Toys.Draw(g,a); Sticker.Draw(g, a, s); } Effects.Draw(g, a, f, s, bones && !pic); }
     }
 
     public static Bitmap Image(Style s, Act act = Act.idle, float t = 0, float heading = -2.3f, float scale = 2, RectangleF? crop = null, float shadow = 1, bool bones = false, Func<Pose, Pose> tweak = null)
@@ -35,6 +37,8 @@ static class Still
             else
             {
                 var f = Rig.Build(tweak == null ? a.pose : tweak(a.pose), s, heading + a.spin, a.eyes, act == Act.loading ? M.frac(t) : -1, t, shadow);
+                if (a.toyShow > .02f) f.toyActor = a;
+                Whiskers.Prepare(f,a,s);Coat.Prepare(f,a,s);
                 Renderer.Shared.Draw(f, to, scale, r.X, r.Y);
                 using (var g = Graphics.FromImage(to.bmp)) { Effects.Setup(g, h, scale, r.X, r.Y); Effects.Draw(g, a, f, s, bones); }
             }

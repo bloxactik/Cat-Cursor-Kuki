@@ -20,6 +20,21 @@ static class SelfTest
 
     public static bool Logic(string path)
     {
+        var fade = new TypingFade();
+        bool visible = true;
+        var catAtVolume = Fresh();
+        for(int frame=0;frame<180;frame++) {
+            var sample=At(500,500);
+            sample.typed=(frame%36) == 0;
+            if(frame%36==12) sample.volume=.12f*(frame/36+1);
+            catAtVolume.step(1.0/60,sample);
+            visible &= !fade.Update(frame/60.0,true,sample.typed,sample.volume.HasValue || catAtVolume.anim.act==Act.meow,catAtVolume.idle,false);
+            if(sample.volume.HasValue) visible &= catAtVolume.anim.act==Act.meow;
+        }
+        Check("volume up/down events remain visible",visible);
+        fade.Update(4,true,true,false,3,false);
+        Check("normal typing still hides cat",fade.Update(4.4,true,false,false,3.4,false));
+        Check("volume wakes a hidden cat",!fade.Update(4.5,true,true,true,3.5,false));
         var f = Fresh(); Check("settles to idle", f.anim.act == Act.idle, f.anim.act);
         var paw = Rig.ProjectGround(M.cos(f.anim.heading) * 33, M.sin(f.anim.heading) * 33);
         Check("paws rest on the pointer", M.hypot(f.pos.x + paw.x * 0.72 - 500, f.pos.y + paw.y * 0.72 - 501) < 2);
@@ -66,28 +81,89 @@ static class SelfTest
         Check("one sound per click", Cues(1, (t, i) => Still500((n, b) => b.m.leftClicks = n == 2 ? 1 : 0, i)).SequenceEqual(new[] { Act.leftPaw })); Check("one sound per scroll", Cues(1, (t, i) => Still500((n, b) => b.m.scroll = 4, i)).SequenceEqual(new[] { Act.roll }));
         Check("one sound per volume change", Cues(1, (t, i) => Still500((n, b) => b.m.volume = n == 1 ? 0.5f : (float?)null, i)).SequenceEqual(new[] { Act.meow }));
         Check("hard shake sounds once", Cues(1.6, (t, i) => At(500 + 150 * Math.Sin(t * 2 * Math.PI * 4), 500)).SequenceEqual(new[] { Act.fall })); Check("moving and resting are silent", Cues(60, (t, i) => At(500 + Math.Min(400, 300 * t), 500)).Count == 0);
+        int held = 0;
+        Check("raw mouse ignores repeated down", Ears.Presses(ref held,1)==1 && Ears.Presses(ref held,1)==0);
+        Check("independent buttons", Ears.Presses(ref held,4)==4 && Ears.Presses(ref held,16)==16);
+        Check("release silent, immediate next press kept", Ears.Presses(ref held,42)==0 && Ears.Presses(ref held,1)==1);
+        Check("unbroken taps and fast double clicks", Sounds.CheckMix());
         var broken = Sounds.Broken(); Check("every sound is there", broken.Length == 0, string.Join(" ", broken));
         f = Fresh(); Go(0.6, f, (t, i) => At(900, 500)); Go(1.5, f, (t, i) => At(900, 500)); Check("turns back to face you", M.abs(M.wrapAngle(f.anim.heading + 0.8f)) < 0.1f, f.anim.heading);
         var js = new System.Web.Script.Serialization.JavaScriptSerializer(); int lost = 0;
         for (int i = 0; i < 200; i++) { var r = Style.Surprise(); if (Style.FromJson(js.Deserialize<Dictionary<string, object>>(js.Serialize(r.ToJson()))).Key != r.Key) lost++; } Check("styles survive saving", lost == 0, lost);
         var mac = Style.FromJson(js.Deserialize<Dictionary<string, object>>("{\"id\":\"X\",\"name\":\"From a Mac\",\"animal\":\"fox\",\"pattern\":2,\"accessory\":\"bow\",\"fluff\":2.4000000953674316,\"nose\":true,\"emoji\":\"\U0001F438\"}")); Check("opens a style made on a Mac", mac.animal == Animal.fox && mac.pattern == Pattern.tuxedo && mac.accessory == Accessory.bow && mac.nose);
-        var a1 = new Model(); a1.set.sounds = false; a1.set.soundVolume = 0.3; a1.Select("marmalade"); a1.Edit(x => x.fur = "3366FF"); a1.Edit(x => x.name = "Blue"); Check("editing a built-in makes one copy", a1.custom.Count == 1 && a1.Current.name == "Blue" && Style.Builtins[1].fur == "F08C2E");
-        a1.Save(); var b1 = new Model(); Check("settings and styles survive a restart", b1.custom.Count == 1 && b1.Current.Key == a1.Current.Key && !b1.set.sounds && b1.set.soundVolume == 0.3); b1.Remove(b1.Current); Check("delete falls back to Midnight", b1.custom.Count == 0 && b1.Current.id == "midnight"); b1.Save();
-        var en = Lang.English.texts; var ids = Lang.All.Where(l => l.file == null).Select(l => l.id).ToArray(); Check("ships five languages", new[] { "en", "zh-Hans", "fr", "ja", "es" }.All(ids.Contains), string.Join(" ", ids));
+        var a1 = new Model(); a1.set.sounds = false; a1.set.soundVolume = 0.3; a1.Select("marmalade"); a1.Edit(x => x.fur = "3366FF"); a1.Edit(x => x.name = "Blue"); Check("editing a built-in makes no copy",a1.Dirty && a1.custom.Count==0 && a1.Current.name=="Blue" && Style.Builtins[1].fur=="F08C2E");
+        a1.Save();
+        Check("preferences do not store a draft",new Model().custom.Count==0 && new Model().Current.fur=="F08C2E");
+        Check("empty names rejected",a1.SavePet("  ")=="pets.required" && a1.custom.Count==0);
+        Check("save by name", a1.SavePet(" Blue ")==null && !a1.Dirty && a1.Current.Title=="Blue");
+        a1.Save(); var b1 = new Model(); Check("settings and styles survive a restart", b1.custom.Count == 1 && b1.Current.Key == a1.Current.Key && !b1.set.sounds && b1.set.soundVolume == 0.3); var initial=b1.Current.id;
+        b1.Edit(x=>x.plump=.9f);b1.Save();
+        Check("no automatic overwrite",new Model().Current.plump!=.9f && b1.custom.Count==1);
+        Check("manual update",b1.SavePet("Blue")==null && b1.custom.Count==1 && b1.Current.id==initial && new Model().Current.plump==.9f);
+        b1.Select("fox");b1.Edit(x=>x.eye="CCAA00");
+        Check("name collision",b1.SavePet(" blue ")=="pets.duplicate" && b1.custom.Count==1);
+        Check("other species",b1.SavePet("Лиса")==null && b1.custom.Count==2);
+        b1.Select(initial);Check("load by id",b1.Current.name=="Blue" && b1.Current.plump==.9f);
+        Check("delete single pet",b1.DeletePet(initial) && b1.Current.name=="Лиса" && b1.custom.Count==1);
+        Check("cannot delete built-in",!b1.DeletePet("cookie"));
+        Check("delete last pet",b1.DeletePet(b1.Current.id) && b1.custom.Count==0 && b1.Current.id=="cookie");
+        b1.Surprise();b1.Save();
+        Check("surprise stays temporary",new Model().custom.Count==0);
+        b1.Select("cookie");b1.EditWhiskers(x=>x.whiskerLength=1.66f);
+        Check("whisker edit does not duplicate",!b1.Dirty && b1.custom.Count==0);
+        b1.Edit(x=>x.fur="009977");b1.EditWhiskers(x=>x.whiskerWidth=.82f);b1.Save();
+        var restart=new Model();
+        Check("automatic whiskers exclude coat draft",restart.Current.fur!="009977" && restart.Current.whiskerLength==1.66f && restart.Current.whiskerWidth==.82f && b1.Dirty);
+        b1.SavePet("First");var firstId=b1.Current.id;b1.SavePet("Second");
+        b1.EditWhiskers(x=>x.whiskers=false);b1.Save();
+        var reopened=new Model();
+        Check("saved whiskers survive restart",!reopened.Current.whiskers);
+        reopened.Select(firstId);Check("same template independent",reopened.Current.whiskers);
+        reopened.EditWhiskers(Whiskers.Reset);Check("reset restores origin",reopened.Current.whiskerLength==Style.Builtins.First(x=>x.id=="cookie").whiskerLength);
+        var wallCat=Fresh();
+        Check("climbs at the edge",Go(.5,wallCat,(t,i)=>new MouseSample{p=new P2(1,500+t*200),wall=-1}).Contains(Act.climb));
+        Check("leaves edge",!Go(.5,wallCat,(t,i)=>At(200+t*400,440)).Contains(Act.climb));
+        b1.Select("cookie");b1.Save();
+        var en = Lang.English.texts; var ids = Lang.All.Where(l => l.file == null).Select(l => l.id).ToArray(); Check("ships six languages", new[] { "ru", "en", "zh-Hans", "fr", "ja", "es" }.All(ids.Contains), string.Join(" ", ids));
         foreach (var l in Lang.All.Where(l => l.file == null && l.id != "en")) { var gone = en.Keys.Where(k => Language.Base(k) == k && !l.texts.ContainsKey(k)).ToArray(); Check(l.code + " is complete", gone.Length == 0, string.Join(" ", gone)); }
         var need = Enum.GetNames(typeof(Act)).Select(x => "move." + x).Concat(Enum.GetNames(typeof(Plaything)).Select(x => "toy." + x)).Concat(Enum.GetNames(typeof(Animal)).Select(x => "animal." + x)).Concat(Enum.GetNames(typeof(Pattern)).Select(x => "pattern." + x)).Concat(Enum.GetNames(typeof(Accessory)).Select(x => "wear." + x)).Concat(Style.Builtins.Select(x => "style." + x.id)).Where(k => !en.ContainsKey(k)).ToArray(); Check("every move and style has a text", need.Length == 0, string.Join(" ", need));
         Lang.Use("en"); Check("English stays as it was", Style.Builtins.All(x => x.Title == x.name && x.Says == x.word) && Lang.L("menu.off") == "Turn off" && Lang.L("cursor.login") == "Open when I sign in");
         string Finds(params string[] w) => Lang.Match(w)?.id;
         Check("follows the computer", Finds("fr-CA") == "fr" && Finds("zh-CN") == "zh-Hans" && Finds("es-MX") == "es" && Finds("ja") == "ja" && Finds("xx", "ja-JP") == "ja" && Finds("en-GB", "fr") == "en" && Finds("") == null); Check("Traditional Chinese readers don't get Simplified", Finds("zh-Hant-TW") == null && Finds("zh-HK") == null);
         Lang.Use("fr"); var own = Style.Builtins[8].Copy(); string was = own.Title; own.id = "X"; own.word = "Hello"; Check("built-in styles are translated, own names and words are not", was == "Ours" && own.Title == "Bear" && own.Says == "Hello" && Style.Builtins[8].Says == "GROAR !");
-        Check("a copy of a copy keeps its name", Model.CopyName("Ours") == "Ours à moi" && Model.CopyName("Ours à moi") == "Ours à moi"); Check("fills in words", Lang.L("delete.ask", "name", "{name} $1") == "Supprimer « {name} $1 » ?");
+        Check("fills in words", Lang.L("delete.ask", "name", "{name} $1") == "Supprimer « {name} $1 » ?");
         Language Read(string t) { try { return new Language(t, "t", null, en); } catch (Language.Problem) { return null; } }
         var bits = Read("{\"language\":\"Test\",\"code\":\"xx\",\"texts\":{\"tab.style\":\"Look\",\"delete.ask\":\"Gone?\",\"nonsense\":\"x\",\"tab.cursor\":5,\"edit.nose\":\" \"}}"); Check("keeps only the good lines of a file", bits != null && bits.texts.Count == 1 && bits.texts["tab.style"] == "Look");
         Check("refuses broken files", Read("{") == null && Read("[]") == null && Read("{\"texts\":{\"tab.style\":\"x\"}}") == null && Read("{\"language\":\"A\",\"texts\":{}}") == null); Check("the file to translate opens again", Read(Lang.Template())?.texts.Count == en.Count && Lang.Template().Contains("My language"));
         string mineFile = Path.Combine(Store.Folder, "in.txt"); File.WriteAllText(mineFile, "{\"language\":\"Nederlands\",\"code\":\"nl\",\"author\":\"../../An na\",\"texts\":{\"tab.style\":\"Stijl\"}}"); var nl = Lang.Add(mineFile); int had = Lang.All.Count; Lang.Add(mineFile);
         b1.Speak(nl.id); Check("somebody's own language works", Lang.L("tab.style") == "Stijl" && Lang.L("tab.cursor") == "Cursor" && Finds("nl-BE") == nl.id, nl.id); Check("its file stays in its folder", Path.GetFullPath(Path.GetDirectoryName(nl.file)) == Path.GetFullPath(Lang.Folder)); Check("adding it again replaces it", Lang.All.Count == had);
         b1.Save(); Lang.Use("en"); var again = new Model(); Check("the language is remembered", again.set.language == nl.id && Lang.Now.id == nl.id); Lang.Remove(nl); again.Speak(""); Check("a language can be removed", Lang.All.Count == had - 1 && Lang.Now.file == null); again.Speak("en"); again.Save();
-        b1.AtLogin = true; bool on = b1.AtLogin; b1.AtLogin = false; Check("opens at sign-in, and can be turned off", on && !b1.AtLogin);
+        // Application tests must not alter a user's login items.
+        foreach (var baseStyle in Style.Builtins.Where(o => o.id == "cookie" || o.id == "serost")) {
+            var original = baseStyle.Key;
+            var edited = baseStyle.Copy();
+            var legacy=edited.ToJson();legacy.Remove("restingMouth");legacy.Remove("naturalEyes");
+            var migrated=Style.FromJson(legacy);
+            Check(baseStyle.name + " legacy face",migrated.restingMouth && !migrated.naturalEyes);
+            edited.restingMouth=false; edited.naturalEyes=true; edited.iris="55E1CC";edited.ovalSize=.39f;
+            edited.plump = .92f; edited.fold = .43f; edited.fur3 = "0088CC"; edited.eyeSize = 1.1f;
+            Check(baseStyle.name + " custom style round trip", Style.FromJson(js.Deserialize<Dictionary<string, object>>(js.Serialize(edited.ToJson()))).Key == edited.Key && baseStyle.Key == original);
+            foreach(float plump in new float[]{0,.5f,1}) {
+                edited.plump=plump;
+                bool valid=true; int frames=0;
+                foreach (Act move in Enum.GetValues(typeof(Act))) {
+                    var animator=new Animator();
+                    animator.play(move);
+                    for(int i=0;i<90;i++) {
+                        animator.step(1f/60);
+                        var frame=Rig.Build(animator.pose,edited,i*.07f+animator.spin,animator.eyes,-1,animator.time);
+                        valid &= frame.prims.Count<=100 && frame.prims.All(q=>q.a.w>0 && q.b.w>0 && Math.Abs(q.a.x)<350 && Math.Abs(q.b.y)<350 && Math.Abs(q.b.z)<350);
+                        frames++;
+                    }
+                }
+                Check(baseStyle.name + " poses at "+plump,valid,frames);
+            }
+        }
         File.WriteAllText(path, log.ToString()); return ok;
     }
     sealed class Box { public MouseSample m; }
@@ -158,7 +234,7 @@ static class SelfTest
 
     public static bool StudioTest(string dir)
     {
-        Directory.CreateDirectory(dir); Watch(Path.Combine(dir, "studio.txt"), 240);
+        Directory.CreateDirectory(dir); Watch(Path.Combine(dir, "studio.txt"), 95);
         var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown }; var model = new Model(); model.set.sounds = false; model.Select("tuxedo");
         var s = new Studio(model); s.Show(); Exception bad = null; app.DispatcherUnhandledException += (o, e) => { bad = e.Exception; e.Handled = true; };
         void Wait(double secs) { var f = new DispatcherFrame(); var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(secs) }; t.Tick += (o, e) => { t.Stop(); f.Continue = false; }; t.Start(); Dispatcher.PushFrame(f); }
@@ -177,7 +253,7 @@ static class SelfTest
             foreach (var id in new[] { "midnight", "bunny" }) using (var i = Still.Image(Style.Builtins.First(x => x.id == id), Act.meow, 0.5f)) i.Save(Path.Combine(dir, l.id + "-says-" + id + ".png"), ImageFormat.Png);
         }
         Check("switches languages while open", bad == null && model.custom.Count == 0, bad); step = "language menu"; var menu = s.Languages(); Check("the picker lists every language", Studio.Count(menu, "language") == Lang.All.Count + 1, Studio.Count(menu, "language")); s.OpenLanguages(true); Wait(0.3); Check("the picker opens", s.LanguagesOpen); Shot(Path.Combine(dir, "picker-screen.png")); s.OpenLanguages(false); Wait(0.3); Check("the picker closes", !s.LanguagesOpen && bad == null, bad); model.Speak("en");
-        step = "own styles"; model.Select("fox"); model.Edit(x => x.fur = "3366FF"); model.Add(Style.Surprise()); Wait(0.6); s.Snap(Path.Combine(dir, "studio-own.png"));
+        step = "own styles"; model.Select("fox"); model.Edit(x => x.fur = "3366FF"); model.SavePet("Indigo"); model.Surprise(); model.SavePet("Nova"); Wait(0.6); s.Snap(Path.Combine(dir, "studio-own.png"));
         foreach (bool red in new[] { true, false }) { Model.Red = red; Still.AppIcon(Style.Builtins[1], 256).Save(Path.Combine(dir, red ? "icon-yarn.png" : "icon-parts.png")); }
         step = "every setting"; int pressed = 0; foreach (var look in new[] { "parts", "yarn" }) { s.Dress(look); for (int i = 0; i < 6; i++) { pressed += s.ClickForm(i); Wait(0.05); } } Check("every setting moves", pressed > 100 && bad == null, pressed + " " + bad); Check("the design is remembered", model.set.look == "yarn"); s.Snap(Path.Combine(dir, "studio-after.png")); Check("own styles appear", model.custom.Count == 2 && bad == null, bad);
         step = "closing"; s.Close(); Wait(0.2); Check("closes", bad == null, bad); File.WriteAllText(Path.Combine(dir, "studio.txt"), log.ToString()); return ok;

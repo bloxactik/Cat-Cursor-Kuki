@@ -2,7 +2,7 @@ using System;
 using System.Runtime.InteropServices;
 using static M;
 
-enum Act { idle, walk, run, sit, loading, sleep, wake, leftPaw, rightPaw, bothPaws, drag, fall, purr, stretch, meow, roll, play }
+enum Act { idle, walk, run, sit, loading, sleep, wake, leftPaw, rightPaw, bothPaws, drag, fall, purr, stretch, meow, roll, play, jump, climb }
 enum EyeMode { open = 0, happy = 1, closed = 2, dizzy = 3 }
 
 static class Acts
@@ -16,6 +16,7 @@ static class Acts
             case Act.leftPaw: case Act.rightPaw: return 0.42f;
             case Act.bothPaws: return 0.5f;
             case Act.fall: return 2.6f;
+            case Act.jump: return .88f;
             case Act.purr: return 2;
             case Act.stretch: return 1.3f;
             case Act.wake: return 0.9f;
@@ -66,12 +67,19 @@ struct Pose
 /// Turns "what the cat is doing" into a pose, blending smoothly between moves.
 sealed class Animator
 {
+    public Whiskers hairs;
+    public Coat.Motion coatState;
+    public float touchX,touchY,touch;
+    public V4 edges,looseBall;
     public Act act = Act.idle;
     public float t, time;
     public Pose pose = Pose.Rest;
     Pose motion;                    // how fast every joint is moving
     public float turnRate, push;    // set by the follower: turning speed, and speeding up (+) or braking (-)
     public float heading = -2.3f;   // ground angle; 0 = right, -pi/2 = towards the viewer
+    // In the studio the camera can orbit a pose. Keep the gaze and curled
+    // tail in the same local frame when the camera passes behind the pet.
+    public float? inspectionHeading;
     public float phase;             // walk cycle
     public float gait = 1.3f;       // cycles per second, set by the follower
     public bool held;               // button still down: keep the paw on the ground
@@ -114,7 +122,7 @@ sealed class Animator
         switch (act)
         {
             case Act.leftPaw: case Act.rightPaw: case Act.bothPaws: rate = 46; break;
-            case Act.walk: case Act.run: case Act.drag: case Act.roll: rate = 34; break;
+            case Act.walk: case Act.run: case Act.jump: case Act.climb: case Act.drag: case Act.roll: rate = 34; break;
             case Act.sleep: case Act.sit: case Act.loading: rate = 11; break;
             case Act.play: rate = 24; break;
         }
@@ -145,8 +153,8 @@ sealed class Animator
         }
     }
     /// Extra turn on top of the heading (spinning, turning while purring).
-    public float spin => act == Act.purr ? smooth(t / 2) * 2 * PI : act == Act.fall ? smooth(t / 0.8f) * 4 * PI : 0;
-    float viewSide => cos(heading) <= 0 ? 1 : -1;
+    public float spin => inspectionHeading.HasValue ? 0 : act == Act.purr ? smooth(t / 2) * 2 * PI : act == Act.fall ? smooth(t / 0.8f) * 4 * PI : 0;
+    float viewSide => cos(inspectionHeading ?? heading) <= 0 ? 1 : -1;
 
     V3 foot(float p, float amp, float lift) {
         p = frac(p);
@@ -162,6 +170,25 @@ sealed class Animator
         case Act.idle: case Act.purr: case Act.meow: case Act.leftPaw: case Act.rightPaw: case Act.bothPaws:
             p.head.z += breathe * 0.7f; p.chest.z += breathe * 0.4f;
             p.tailUp += sin(time * 1.7f) * 0.14f; p.tailCurl += sin(time * 1.7f - 0.9f) * 0.1f; p.tailSide = sin(time * 1.1f) * 0.3f;
+        break; case Act.jump: {
+            float u=clamp01((t-.15f)/.48f);
+            float air=4*u*(1-u), dip=sin(PI*clamp01(t/.15f))+.85f*sin(PI*clamp01((t-.63f)/.21f));
+            p.lift=32*air;p.squash=.085f*air-.14f*dip;
+            p.headPitch+=.27f*sin(2*PI*u);
+            p.hip.z-=dip*8;p.chest.z-=dip*6;p.head.z-=dip*7;
+            p.fl+=new V3(10,0,9)*air;p.fr+=new V3(8,0,10)*air;
+            p.hl+=new V3(-7,0,5)*air;p.hr+=new V3(-6,0,6)*air;
+            p.tailUp-=air*.49f;p.earBack=.42f*dip;
+        }
+        break; case Act.climb: {
+            float w=phase*2*PI, step=sin(w)*10, sway=cos(w)*2;
+            p.hip=new V3(-5,sway,22);p.chest=new V3(4,-sway,47);
+            p.head=new V3(7,-sway,70+2*sin(w*2));
+            p.fl=new V3(26-6*max(0,cos(w)),7,55+step); p.fr=new V3(26-6*max(0,-cos(w)),-7,55-step);
+            p.hl=new V3(25-6*max(0,-cos(w)),7,16-step);p.hr=new V3(25-6*max(0,cos(w)),-7,16+step);
+            p.headPitch=.51f;p.headYaw=.32f*viewSide;p.headRoll=.065f*sin(w);
+            p.tailUp=.52f;p.tailCurl=.22f;p.tailSide=.2f*sin(w);p.tailWave=.08f;
+        }
         break; case Act.walk: walk(ref p);
         break; case Act.run: run(ref p);
         break; case Act.sit: sit(ref p);
@@ -228,7 +255,7 @@ sealed class Animator
         }
 
         // At rest, look towards the person at the screen, and keep the resting tail on the visible side.
-        float look = wrapAngle(-PI / 2 - heading);
+        float look = wrapAngle(-PI / 2 - (inspectionHeading ?? heading));
         switch (act) {
         case Act.sit: case Act.loading: case Act.sleep: p.headYaw = max(-0.5f, min(0.5f, look)); p.tailSide *= viewSide; p.tailSideCurl *= viewSide;
         break; case Act.idle: p.headYaw = max(-0.25f, min(0.25f, look));

@@ -53,8 +53,50 @@ static class Toy
         }
         switch (bit)
         {
-            case "eyeSize": { double r = 8 + 13 * f; Oval(B(s.eye), Line(shade, 1.5), 26, 26, r, r); Oval(dark, null, 26, 26, r * 0.6, r * 0.6); Oval(Brushes.White, null, 28 + 3 * f, 23 - 3 * f, 2 + 2 * f, 2 + 2 * f); break; }
-            case "pupilSize": Oval(B(s.eye), Line(shade, 1.5), 26, 26, 20, 20); Oval(dark, null, 26, 26, 3 + 13 * f, 16); Oval(Brushes.White, null, 31, 19, 3.5, 3.5); break;
+            case "coatLength": case "coatDensity": case "coatLoft":
+            case "coatSoftness": case "coatVariation": case "coatMotion": {
+                double h=bit=="coatLength"?11+22*f:26;
+                double lean=bit=="coatMotion"?16*f-5:7;
+                double wave=bit=="coatSoftness"?13*f:6;
+                double fluff=bit=="coatLoft"?4+10*f:10;
+                int count=bit=="coatDensity"?3+2*(int)(3*f):5;
+                for(int j=0;j<count;j++) {
+                    double x=2.0*j/(count-1)-1;
+                    double y=40-h+9*x*x+(bit=="coatVariation"?Math.Sin(j*2)*f*9:0);
+                    var stroke=Bow(23+x*12,40,22+x*fluff*1.6-wave,22,23+x*fluff+lean,y);
+                    g.DrawGeometry(null,Line(shade,7),stroke);
+                    g.DrawGeometry(null,Line(j%2==0?fur:two,5),stroke);
+                }
+                g.DrawGeometry(null,Line(dark,2.8),Bow(9,40,23,46,38,40));
+                break;
+            }
+            case "whiskers": case "hairWidth": case "hairSpring": {
+                double span=bit=="whiskers"?9+12*f:19;
+                double droop=bit=="hairSpring"?12-10*f:4.4;
+                var stroke=Line(dark,bit=="hairWidth"?1.1+3.6*f:2.25);
+                foreach(double sign in new double[]{-1,1}) {
+                    for(int j=-1;j<=1;j++)g.DrawGeometry(null,stroke,Bow(26+sign*5,27+3*j,26+sign*14,21+7*j,26+sign*(4+span),22+9*j+droop));
+                }
+                g.DrawGeometry(B("DF746B"),Line(dark,2),Poly(20,17,32,17,26,24));
+                g.DrawLine(Line(dark,2),new Point(26,24),new Point(26,29));
+                break;
+            }
+            case "eyeSize": { double r = 8 + 13 * f; Oval(B(s.EyeColour), Line(shade, 1.5), 26, 26, r, r); Oval(dark, null, 26, 26, r * 0.6, r * 0.6); Oval(Brushes.White, null, 28 + 3 * f, 23 - 3 * f, 2 + 2 * f, 2 + 2 * f); break; }
+            case "pupilSize": Oval(B(s.EyeColour), Line(shade, 1.5), 26, 26, 20, 20); Oval(dark, null, 26, 26, 3 + 13 * f, 16); Oval(Brushes.White, null, 31, 19, 3.5, 3.5); break;
+            case "plump": {
+                foreach (double x in new[] { 18 - 3 * f, 34 + 3 * f }) Oval(fur, rim, x, 40, 5, 4);
+                Oval(fur, rim, 26, 25, 12 + 10 * f, 15 + 3 * f);
+                Oval(two, null, 26, 29, 7 + 6 * f, 8 + 3 * f); break;
+            }
+            case "fold": {
+                foreach (double d in new[] { -1.0, 1.0 }) {
+                    var ear = Poly(26 + 5*d, 26, 26 + (13 + 8*f)*d, 5 + 21*f, 26 + 16*d, 32);
+                    g.DrawGeometry(fur, rim, ear);
+                }
+                Oval(fur, rim, 26, 32, 18, 13);
+                foreach (double x in new[]{19.0,33.0}) Oval(B(s.EyeColour), null, x, 31, 3, 3);
+                break;
+            }
             case "body": foreach (double x in new[] { 20 - 6 * f, 32 + 6 * f }) Oval(two, rim, x, 39, 4.5, 4.5); g.DrawRoundedRectangle(fur, rim, new Rect(16 - 10 * f, 13, 20 + 20 * f, 26), 13, 13); break;
             case "head": Face(g, 26, 29, 0.62 + 0.5 * f, s); break;
             case "ears": { double t = 30 - 25 * f; foreach (double x in new[] { 14.0, 38 }) { var e = Poly(x - 9, 42, x, t, x + 9, 42); g.DrawGeometry(null, Line(shade, 6), e); g.DrawGeometry(fur, Line(fur, 4), e); g.DrawGeometry(B(s.inner), null, Poly(x - 4, 40, x, t + 10, x + 4, 40)); } break; }
@@ -74,7 +116,7 @@ static class Toy
         g.PushTransform(new TranslateTransform(x, y)); g.PushTransform(new ScaleTransform(z, z));
         var e = Poly(-17, -2, -14, -23, -3, -13, 3, -13, 14, -23, 17, -2); Brush fur = B(s.fur), shade = B("000000", 0.22); var o = new Point(0, 0);
         g.DrawGeometry(null, Line(shade, 5), e); g.DrawEllipse(null, Line(shade, 2.4), o, 18, 15); g.DrawGeometry(fur, Line(fur, 3), e); g.DrawEllipse(fur, null, o, 18, 15);
-        foreach (double m in new[] { -7.5, 7.5 }) { g.DrawEllipse(B(s.eye), null, new Point(m, 0), 4.5, 4.5); g.DrawEllipse(B(s.pupil), null, new Point(m, 0), 2.8, 2.8); }
+        foreach (double m in new[] { -7.5, 7.5 }) { g.DrawEllipse(B(s.EyeColour), null, new Point(m, 0), 4.5, 4.5); g.DrawEllipse(B(s.pupil), null, new Point(m, 0), 2.8, 2.8); }
         g.Pop(); g.Pop();
     }
     public static void Ball(DrawingContext g, double x, double y, double r, string hex, double turn)

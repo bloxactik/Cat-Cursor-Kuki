@@ -12,7 +12,8 @@ struct MouseSample
     public bool left, right, other;                     // currently held
     public int leftClicks, rightClicks, otherClicks;    // new presses since last frame
     public double scroll;
-    public float? volume;                               // set when the volume just changed
+    public float? volume;                       // set when the volume just changed
+    public int wall;                            // -1 left, +1 right, 0 away from screen edges
     public bool busy, small, typed;
 }
 
@@ -29,6 +30,7 @@ sealed class Follower
     public Act? cue;                    // set for the one frame where a move with a sound begins
     P2? last, trail, downAt;            // trail: dragged behind the pointer like a leash, so the cat faces where it is going
     double velocity, scrollIdle = 9, dirX, runX, runStart, clock, cooldown, nextStretch = 14;
+    double wallTime;
     float wanted = -2.3f; bool dragging;
     readonly List<(double at, double speed)> reversals = new List<(double, double)>();
 
@@ -37,7 +39,7 @@ sealed class Follower
         clock += dt; cooldown -= dt; cue = null;
         var from = last ?? m.p; last = m.p;
         double dx = m.p.x - from.x, moved = hypot(dx, m.p.y - from.y), wasIdle = idle;
-        if (moved > 0.5 || m.leftClicks + m.rightClicks + m.otherClicks > 0 || m.scroll != 0) idle = 0; else idle += dt;
+        if (m.volume.HasValue || moved > 0.5 || m.leftClicks + m.rightClicks + m.otherClicks > 0 || m.scroll != 0) idle = 0; else idle += dt;
         if (idle < wasIdle) nextStretch = random(12, 17);
         if (idle == 0 || m.typed) { if (calm > 0) { playFrom = random(11, 14); playFor = random(14, 20); } calm = 0; } else calm += dt;
         shrink += ((m.small ? 0.62 : 1) - shrink) * (1 - Math.Exp(-12 * dt));
@@ -69,6 +71,10 @@ sealed class Follower
         }
         // Settle facing the viewer, so the body never hides what the pointer is on for long.
         else if (idle > 0.35 && !m.left && act != Act.fall && act != Act.purr) wanted = cos(wanted) <= 0 ? -2.35f : -0.8f;
+        wallTime=m.wall==0?0:Math.Max(0,wallTime-dt);
+        if(m.wall!=0 && Math.Abs(m.p.y-from.y)>Math.Max(.35,Math.Abs(dx)*1.4))wallTime=.16;
+        bool climbing=wallTime>0 && !m.left && !m.right && !m.other;
+        if(climbing)wanted=m.wall<0?-PI+.1f:-.1f;
         bool locked = (act == Act.fall || act == Act.purr) && !anim.finished;
         if (!locked)
         {
@@ -82,6 +88,10 @@ sealed class Follower
         else anim.turnRate = 0;
         var g = Rig.ProjectGround(cos(anim.heading) * 33, sin(anim.heading) * 33);
         double ex = m.p.x - g.x * k - pos.x, ey = m.p.y - (g.y * k - 1) - pos.y, err = hypot(ex, ey), speed = 0;
+        if(climbing) {
+            ex=m.p.x-m.wall*32*k-pos.x;ey=m.p.y-42*k-pos.y;
+            err=hypot(ex,ey);
+        }
         gap = dist;
         // Busy spinning or purring: stay put, but glide along if the pointer leaves.
         double pullIn = locked ? Math.Max(0, 1 - 90 / Math.Max(err, 1)) : 1;
@@ -101,7 +111,11 @@ sealed class Follower
         scrollIdle = m.scroll != 0 ? 0 : scrollIdle + dt;
         bool moving = unit > 26 || err > 9 * k;
         void Hit(Act a) { anim.play(a, true); cue = a; }
-        if (shake is Act s)
+        if (m.volume is float v) {
+            anim.loudness = v; bool again = act == Act.meow; Hit(Act.meow);
+            if (again) anim.step(0.13f);
+        }
+        else if (shake is Act s)
         {
             if (s == Act.fall) { anim.heading = cos(anim.heading) <= 0 ? -2.75f : -0.4f; wanted = anim.heading; }
             Hit(s);
@@ -110,13 +124,10 @@ sealed class Follower
         else if (m.rightClicks > 0) Hit(Act.rightPaw);
         else if (m.otherClicks > 0) Hit(Act.bothPaws);
         else if (dragging) anim.play(Act.drag);
-        else if (m.volume is float v)
-        {
-            anim.loudness = v; bool again = act == Act.meow; Hit(Act.meow);
-            if (again) anim.step(0.13f);        // already talking: skip the pop-in
-        }
+
         else if (act.Duration() != null && !anim.finished && !(moving && (act == Act.stretch || act == Act.wake) && dist > 70 * k)) { }
         else if (scrollIdle < 0.32 && (Math.Abs(m.scroll) > 0 || act == Act.roll)) { if (act != Act.roll) cue = Act.roll; anim.play(Act.roll); }
+        else if (climbing) anim.play(Act.climb);
         else if (moving)
         {
             if (act == Act.sleep && anim.t > 3 && dist < 90 * k) anim.play(Act.wake);

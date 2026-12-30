@@ -22,7 +22,7 @@ using TextBox = System.Windows.Controls.TextBox;
 using Skin = global::Style;
 
 /// The window where you pick, change and make characters.
-sealed class Studio : Window
+sealed partial class Studio : Window
 {
     Brush Gold => Toy.B(Toy.Accent(model)); Brush Page => Toy.B(Toy.Page(model)); Brush Card => Toy.B(Toy.Card(model)); Brush Soft => Toy.B(Toy.Soft(model)); Brush Dark => Toy.B("111111"); Brush Ink => Toy.B(Toy.Ink(model));
     static Brush B(string hex) { var c = Skin.Rgb(hex); var b = new SolidColorBrush(Color.FromRgb(c.R, c.G, c.B)); b.Freeze(); return b; }
@@ -34,6 +34,21 @@ sealed class Studio : Window
     <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'>
       <Border x:Name='b' Background='{TemplateBinding Background}' CornerRadius='14' Height='28' Padding='13,0'><ContentPresenter VerticalAlignment='Center' HorizontalAlignment='Center'/></Border>
       <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Opacity' Value='.82'/></Trigger><Trigger Property='IsPressed' Value='True'><Setter TargetName='b' Property='Opacity' Value='.6'/></Trigger><Trigger Property='IsEnabled' Value='False'><Setter TargetName='b' Property='Opacity' Value='.45'/></Trigger></ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key='rotate' TargetType='ToggleButton'>
+    <Setter Property='FocusVisualStyle' Value='{StaticResource focus}'/>
+    <Setter Property='Cursor' Value='Hand'/>
+    <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ToggleButton'>
+      <Border x:Name='circle' Width='28' Height='28' CornerRadius='14' Background='{TemplateBinding Background}'>
+        <Path Width='18' Height='18' Stroke='{TemplateBinding Foreground}' StrokeThickness='1.8'
+              StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round'
+              Data='M15.45,9.8 A6.5,6.5 0 1 1 14.6,5.7 M14.6,1.7 L14.6,5.9 L10.4,5.9'/>
+      </Border>
+      <ControlTemplate.Triggers>
+        <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='circle' Property='Opacity' Value='.82'/></Trigger>
+        <Trigger Property='IsPressed' Value='True'><Setter TargetName='circle' Property='Opacity' Value='.6'/></Trigger>
+      </ControlTemplate.Triggers>
     </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style x:Key='tile' TargetType='Button'>
@@ -55,23 +70,28 @@ sealed class Studio : Window
 </ResourceDictionary>");
 
     readonly Model model; readonly Animator anim = new Animator(); Act act = Act.idle; bool bones, filling; int tab;
+    readonly ToggleButton rotate = new ToggleButton { Style=(System.Windows.Style)Look["rotate"], Margin=new Thickness(0,0,8,0) };
+    readonly Canvas view;
+    const float PreviewSpeed = 2 * M.PI / 10;
     readonly Image stage = new Image { Stretch = Stretch.Fill }, badge = new Image { Width = 36, Height = 36, VerticalAlignment = VerticalAlignment.Center };
     readonly StackPanel side = new StackPanel { Margin = new Thickness(14) }, gallery = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(20, 0, 20, 14) };
     readonly ScrollViewer shelf = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled }, panel = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-    readonly PlaySwitch power; readonly Button bone, delete; readonly Button[] tabs = new Button[Tabs.Length]; readonly Border card; readonly Popup talk = new Popup { StaysOpen = false, AllowsTransparency = true, PopupAnimation = PopupAnimation.Fade, Placement = PlacementMode.Bottom }; DateTime hushed; readonly List<Button> looks = new List<Button>();
-    static readonly string[,] Names = { { "edit.coat", "coat" }, { "edit.face", "pupilSize" }, { "edit.shape", "ears" }, { "edit.extras", "extras" }, { "edit.sticker", "edge" }, { "tab.cursor", "size" } }; static readonly int[] Tabs = { 0, 1, 2, 3, 4, 5 };
+    readonly PlaySwitch power; readonly Button bone; readonly Button[] tabs = new Button[Tabs.Length]; readonly Border card; readonly List<Button> looks = new List<Button>();
+    static readonly string[,] Names = { { "edit.coat", "coat" }, { "edit.face", "pupilSize" }, { "edit.shape", "ears" }, { "edit.extras", "extras" }, { "edit.sticker", "edge" }, { "tab.cursor", "size" }, { "edit.fleece", "coatLength" } }; static readonly int[] Tabs = { 0, 1, 2, 3, 4, 5, 6 };
     readonly Dictionary<Act, Button> moves = new Dictionary<Act, Button>();
     WriteableBitmap frame; Surface canvas; TimeSpan last; string shown = "", listed = "", form = ""; Button globe; readonly DispatcherTimer sign = new DispatcherTimer { Interval = TimeSpan.FromSeconds(0.3) }; readonly TextBlock turn; readonly List<Button> pills = new List<Button>(); readonly List<Action> words = new List<Action>();
 
     public Studio(Model m, int firstTab = 0)
     {
+        SourceInitialized += (o,e) => m.studioHandle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        Closed += (o,e) => m.studioHandle = IntPtr.Zero;
         model = m; tab = firstTab; Resources = Look; Title = "Cat Cursor"; Width = 1010; Height = 780; MinWidth = 910; MinHeight = 700; Background = Page; FontSize = 13; UseLayoutRounding = true;
         WindowStartupLocation = WindowStartupLocation.CenterScreen; MaxHeight = SystemParameters.WorkArea.Height; MaxWidth = Math.Max(1010, SystemParameters.WorkArea.Width);
 
         power = new PlaySwitch(model, "", true) { VerticalAlignment = VerticalAlignment.Center }; power.Words.FontSize = 13; AutomationProperties.SetName(power, "Cat cursor");
         power.Click += (o, e) => model.Toggle(power.IsChecked == true);
         var head = new DockPanel { Margin = new Thickness(20, 14, 20, 6) }; DockPanel.SetDock(power, Dock.Right); head.Children.Add(power);
-        globe = Bare(null, Globe); globe.VerticalAlignment = VerticalAlignment.Center; globe.Margin = new Thickness(0, 0, 18, 0); DockPanel.SetDock(globe, Dock.Right); head.Children.Add(globe); talk.PlacementTarget = globe; talk.Closed += (o, e) => { talk.Child = null; hushed = DateTime.UtcNow; };
+        globe = Bare(null, Globe); globe.VerticalAlignment = VerticalAlignment.Center; globe.Margin = new Thickness(0, 0, 18, 0); DockPanel.SetDock(globe, Dock.Right); head.Children.Add(globe);
         var pair = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2) };
         foreach (var k in new[] { "yarn", "parts" })
         {
@@ -82,22 +102,50 @@ sealed class Studio : Window
         head.Children.Add(new TextBlock { Text = "Cat Cursor", FontSize = 17, FontWeight = FontWeights.Bold, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
 
         // The big preview
-        var view = new Canvas { Width = 436, Height = 326, ClipToBounds = true, Background = Brushes.Transparent, Cursor = System.Windows.Input.Cursors.SizeWE, HorizontalAlignment = HorizontalAlignment.Center };
+        view = new Canvas { Width = 436, Height = 326, ClipToBounds = true, Background = Brushes.Transparent, Cursor = System.Windows.Input.Cursors.SizeWE, HorizontalAlignment = HorizontalAlignment.Center };
         var floor = new Ellipse { Width = 300, Height = 126, Fill = new SolidColorBrush(Color.FromArgb(14, 0, 0, 0)) }; Canvas.SetLeft(floor, 68); Canvas.SetTop(floor, 174); view.Children.Add(floor);
         stage.Width = 436; stage.Height = 400; Canvas.SetTop(stage, -57); view.Children.Add(stage);
         double grab = 0; view.MouseLeftButtonDown += (o, e) => { grab = e.GetPosition(view).X; view.CaptureMouse(); }; view.MouseLeftButtonUp += (o, e) => view.ReleaseMouseCapture();
         view.MouseMove += (o, e) => { if (!view.IsMouseCaptured) return; double x = e.GetPosition(view).X; anim.heading = M.wrapAngle(anim.heading + (float)(x - grab) * 0.014f); grab = x; };
+        words.Add(() => {
+            rotate.ToolTip=L("stage.rotate");
+            AutomationProperties.SetName(rotate,L("stage.rotate"));
+        });
+        rotate.Checked += (o,e) => {
+            // Adopt the displayed angle even halfway through a fall or purr.
+            anim.heading=M.wrapAngle(anim.heading+anim.spin);
+            anim.inspectionHeading=anim.heading;
+            Colours();
+        };
+        rotate.Unchecked += (o,e) => {
+            // Don't resume a partially elapsed scripted spin in the middle.
+            if(act!=Act.fall && act!=Act.purr)anim.inspectionHeading=null;
+            Colours();
+        };
         bone = Pill("stage.bones", () => { bones = !bones; Colours(); });
         var corner = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom };
-        turn = new TextBlock { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) }; words.Add(() => turn.Text = L("stage.turn")); corner.Children.Add(turn); corner.Children.Add(bone);
-        var top = new Grid { Height = 326 }; top.Children.Add(view); top.Children.Add(corner);
+        turn = new TextBlock { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) }; words.Add(() => turn.Text = L("stage.turn")); corner.Children.Add(turn); corner.Children.Add(rotate); corner.Children.Add(bone);
+        var top = new Grid { MaxHeight = 326, VerticalAlignment=VerticalAlignment.Top };
+        top.Children.Add(new Viewbox { Child=view, StretchDirection=StretchDirection.DownOnly }); top.Children.Add(corner);
         var wrap = new Rows { Margin = new Thickness(0, 12, 0, 0) };
         foreach (Act a in Enum.GetValues(typeof(Act))) { var b = Pill("move." + a, () => { Play(a); model.Sound(a); }); b.Margin = new Thickness(3); moves[a] = b; wrap.Children.Add(b); }
-        var left = new StackPanel(); left.Children.Add(top); left.Children.Add(wrap);
+        // The desktop listener leaves this window to WPF. Play a normal press
+        // everywhere except on animation buttons, which play their own cue.
+        PreviewMouseDown+=(o,e)=>{
+            if(!model.set.enabled || !model.set.sounds)return;
+            if(e.ChangedButton==MouseButton.Left && wrap.IsMouseOver && moves.Values.Any(b=>b.IsMouseOver))return;
+            if(e.ChangedButton==MouseButton.Left)model.Sound(Act.leftPaw);
+            else if(e.ChangedButton==MouseButton.Right)model.Sound(Act.rightPaw);
+            else if(e.ChangedButton==MouseButton.Middle)model.Sound(Act.bothPaws);
+        };
+        var left = new Grid { VerticalAlignment=VerticalAlignment.Top };
+        left.RowDefinitions.Add(new RowDefinition { Height=new GridLength(1,GridUnitType.Star), MaxHeight=326 });
+        left.RowDefinitions.Add(new RowDefinition { Height=GridLength.Auto });
+        Grid.SetRow(wrap,1); left.Children.Add(top); left.Children.Add(wrap);
 
         // Style and cursor settings
         var row = new UniformGrid { Rows = 1, Margin = new Thickness(-3, 0, -3, 8) };
-        for (int i = 0; i < tabs.Length; i++)
+        foreach(int i in new[]{0,1,6,2,3,4,5})
         {
             int n = i; tabs[i] = Bare(new Border { Height = 44, CornerRadius = new CornerRadius(14), Child = new Pic(34, 34, (g, z) => Toy.Bit(g, Names[n, 1], 34, 0.62, model.Current)) }, () => Tab(n)); tabs[i].Margin = new Thickness(3, 0, 3, 0); row.Children.Add(tabs[i]); words.Add(() => tabs[n].ToolTip = L(Names[n, 0]));
         }
@@ -105,19 +153,13 @@ sealed class Studio : Window
         var right = new DockPanel { Width = 340, Margin = new Thickness(18, 0, 0, 0) }; DockPanel.SetDock(row, Dock.Top); right.Children.Add(row); right.Children.Add(card);
         var mid = new DockPanel { Margin = new Thickness(20, 0, 20, 0) }; DockPanel.SetDock(right, Dock.Right); mid.Children.Add(right); mid.Children.Add(left);
 
-        // The shelf of styles
-        delete = Pill("gallery.delete", AskDelete);
-        var bar = new DockPanel { Margin = new Thickness(20, 12, 20, 8), LastChildFill = false };
-        var styles = new TextBlock { FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center }; words.Add(() => styles.Text = L("gallery.title")); bar.Children.Add(styles);
-        foreach (var b in new[] { delete, Pill("gallery.copy", model.Duplicate), Pill("gallery.surprise", () => model.Add(Skin.Surprise())) }) { b.Margin = new Thickness(8, 0, 0, 0); DockPanel.SetDock(b, Dock.Right); bar.Children.Add(b); }
-        shelf.Content = gallery; shelf.PreviewMouseWheel += (o, e) => { shelf.ScrollToHorizontalOffset(shelf.HorizontalOffset - e.Delta); e.Handled = true; };
-        var foot = new StackPanel(); foot.Children.Add(bar); foot.Children.Add(shelf);
-
+        InitTools();
+        var foot = BuildShelf();
         var all = new DockPanel(); DockPanel.SetDock(head, Dock.Top); DockPanel.SetDock(foot, Dock.Bottom); all.Children.Add(head); all.Children.Add(foot); all.Children.Add(mid); Content = all;
         sign.Tick += (o, e) => { sign.Stop(); Icon = Source(Still.AppIcon(model.Current, 128)); };       // the taskbar icon follows once things settle
         Speak(); Play(Act.idle); Tab(tab); Refresh();
         model.Changed += Refresh; model.Toggled += Refresh; model.Spoke += Speak; CompositionTarget.Rendering += Tick;
-        Closed += (o, e) => { model.Changed -= Refresh; model.Toggled -= Refresh; model.Spoke -= Speak; CompositionTarget.Rendering -= Tick; sign.Stop(); talk.IsOpen = false; canvas?.Dispose(); model.Save(); };
+        Closed += (o, e) => { model.Changed -= Refresh; model.Toggled -= Refresh; model.Spoke -= Speak; CompositionTarget.Rendering -= Tick; sign.Stop(); CloseTool(); canvas?.Dispose(); model.Save(); };
     }
 
     static string L(string key, params string[] fill) => Lang.L(key, fill);
@@ -152,51 +194,74 @@ sealed class Studio : Window
             var p = new StackPanel(); p.Children.Add(Say(word, 17, 46, on ? Toy.Accent(model) : "FFFFFF", on ? Toy.Ink(model) : "111111"));
             var line = new DockPanel { Margin = new Thickness(0, 3, 0, 0) }; line.Children.Add(new Pic(22, 22, (g, z) => Toy.Face(g, 11, 12.8, 0.5, model.Current)) { Margin = new Thickness(0, 0, 5, 0) });
             line.Children.Add(new TextBlock { Text = name, FontSize = 12.5, FontWeight = on ? FontWeights.Bold : FontWeights.Medium, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }); p.Children.Add(line);
-            var b = Bare(p, () => { talk.IsOpen = false; model.Speak(id); }); b.Tag = "language"; b.Margin = new Thickness(6, 0, 6, 12); AutomationProperties.SetName(b, name); if (on) AutomationProperties.SetItemStatus(b, L("state.on")); grid.Children.Add(b);
+            var b = Bare(p, () => { CloseTool(); model.Speak(id); }); b.Tag = "language"; b.Margin = new Thickness(6, 0, 6, 12); AutomationProperties.SetName(b, name); if (on) AutomationProperties.SetItemStatus(b, L("state.on")); grid.Children.Add(b);
         }
         Card("", Lang.Match(System.Globalization.CultureInfo.CurrentUICulture.Name) ?? Lang.English, L("language.auto")); foreach (var l in Lang.All) Card(l.id, l, l.ToString());
-        all.Children.Add(new ScrollViewer { Content = grid, MaxHeight = 330, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
-        void Act(string key, Action a) { var b = Bare(new Border { Height = 30, CornerRadius = new CornerRadius(9), Background = Toy.B("000000", 0.06), Padding = new Thickness(11, 0, 11, 0), Child = new TextBlock { Text = L(key), FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center } }, () => { talk.IsOpen = false; Dispatcher.BeginInvoke(a); }); b.Margin = new Thickness(0, 0, 0, 6); all.Children.Add(b); }
-        Act("language.add", AddLanguage); Act("language.create", CreateLanguage); if (Lang.Now.file != null) Act("language.remove", () => Try(() => { Lang.Remove(Lang.Now); model.Speak(""); }));
+        all.Children.Add(grid);
+        void Act(string key, Action a) { var b = Bare(new Border { Height = 30, CornerRadius = new CornerRadius(9), Background = Toy.B("000000", 0.06), Padding = new Thickness(11, 0, 11, 0), Child = new TextBlock { Text = L(key), FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center } }, () => { CloseTool(); Dispatcher.BeginInvoke(a); }); b.Margin = new Thickness(0, 0, 0, 6); all.Children.Add(b); }
+        Act("language.add", AddLanguage); Act("language.create", CreateLanguage); if (Lang.Now.file != null) Act("language.remove", () => Ask(L("language.remove")+" · "+Lang.Now.name+"?", () => Try(() => { Lang.Remove(Lang.Now); model.Speak(""); })));
         var box = new Border { Width = 316, Background = Toy.B(Toy.Card(model)), CornerRadius = new CornerRadius(16), BorderBrush = Toy.B("000000", 0.14), BorderThickness = new Thickness(1), Padding = new Thickness(16, 14, 16, 10), Margin = new Thickness(0, 6, 0, 0), Child = all };
         System.Windows.Documents.TextElement.SetFontFamily(box, FontFamily); System.Windows.Documents.TextElement.SetForeground(box, Toy.B("111111")); KeyboardNavigation.SetTabNavigation(box, KeyboardNavigationMode.Cycle);
-        box.PreviewKeyDown += (o, e) => { if (e.Key == Key.Escape) { talk.IsOpen = false; globe.Focus(); e.Handled = true; } }; box.Loaded += (o, e) => box.MoveFocus(new TraversalRequest(FocusNavigationDirection.First)); return box;
+        box.PreviewKeyDown += (o, e) => { if (e.Key == Key.Escape) { CloseTool(); globe.Focus(); e.Handled = true; } }; box.Loaded += (o, e) => box.MoveFocus(new TraversalRequest(FocusNavigationDirection.First)); return box;
     }
-    void Globe() { if ((DateTime.UtcNow - hushed).TotalSeconds < 0.25) return; talk.Child = Languages(); talk.IsOpen = true; }
-    void Tell(string s) => System.Windows.MessageBox.Show(this, s, "Cat Cursor");
-    void Try(Action a) { try { a(); } catch (Exception e) when (e is System.IO.IOException || e is UnauthorizedAccessException) { Tell(e.Message); } }
-    void AddLanguage()
+    void Globe()
     {
-        var d = new Microsoft.Win32.OpenFileDialog { Title = L("language.pick"), Filter = "JSON|*.json" }; if (d.ShowDialog(this) != true) return;
-        Try(() =>
-        {
-            try { var l = Lang.Add(d.FileName); model.Speak(l.id); Tell(L("language.added", "name", l.name, "done", l.texts.Keys.Count(k => Lang.English.texts.ContainsKey(k) && global::Language.Base(k) == k).ToString(), "total", Lang.English.texts.Keys.Count(k => global::Language.Base(k) == k).ToString())); }
-            catch (global::Language.Problem e) { Tell(L("language.bad", "reason", L(e.Message))); }
+        if(LanguagesOpen) { CloseTool(); return; }
+        OpenTool("languages", () => {
+            var box=Languages(); box.Width=double.NaN; box.BorderThickness=new Thickness(0); box.Margin=new Thickness(0);
+            var content=box.Child; box.Child=null;
+            return ToolPage((FrameworkElement)content, ToolButton("menu.close",CloseTool,false));
         });
     }
-    void CreateLanguage()
+    void Try(Action a) { try { a(); } catch (Exception e) when (e is System.IO.IOException || e is UnauthorizedAccessException || e is ArgumentException || e is System.Security.SecurityException) { Tell(e.Message); } }
+    void AddLanguage() => PickFile(FileTask.Import, path => Try(() =>
     {
-        var d = new Microsoft.Win32.SaveFileDialog { FileName = "my-language.json", Filter = "JSON|*.json" }; if (d.ShowDialog(this) != true) return;
-        Try(() => { System.IO.File.WriteAllText(d.FileName, Lang.Template()); System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + d.FileName + "\""); Tell(L("language.created")); });
+        try { var l=Lang.Add(path); model.Speak(l.id); Tell(L("language.added","name",l.name,"done",l.texts.Keys.Count(k=>Lang.English.texts.ContainsKey(k) && global::Language.Base(k)==k).ToString(),"total",Lang.English.texts.Keys.Count(k=>global::Language.Base(k)==k).ToString())); }
+        catch(global::Language.Problem e) { Tell(L("language.bad","reason",L(e.Message))); }
+    }));
+    void CreateLanguage() => PickFile(FileTask.Export, path => Try(() => {
+        System.IO.File.WriteAllText(path,Lang.Template()); Tell(L("language.created")+"\n\n"+path);
+    }));
+    void Play(Act a)
+    {
+        if(rotate.IsChecked!=true)anim.inspectionHeading=null;
+        act = a; Colours();
+        if (a == Act.play) anim.toys = Toys.Read(model.set.toy);
+        anim.play(a, true);
     }
-    void Play(Act a) { act = a; Colours(); if (a == Act.play) anim.toys = Toys.Read(model.set.toy); anim.play(a, true); }
+    void StepPreview(float dt)
+    {
+        if(rotate.IsChecked==true && !view.IsMouseCaptured && model.Current.animal!=Animal.picture)
+            anim.heading=M.wrapAngle(anim.heading+PreviewSpeed*dt);
+        anim.gait = act == Act.run ? 2.7f : 1.5f;
+        anim.step(dt);
+        if (act.Duration() != null && anim.finished) Play(Act.idle);
+    }
     /// The chosen design colours the whole window.
     void Colours()
     {
         Background = Page; turn.Foreground = Soft;
+        rotate.Background=rotate.IsChecked==true ? Gold : Card;
+        rotate.Foreground=rotate.IsChecked==true ? Ink : Dark;
         foreach (var p in pills) { bool on = p == moves[act] || bones && p == bone; p.Background = on ? Gold : Card; p.Foreground = on ? Ink : Dark; }
     }
-    void Tab(int i) { tab = i; form = ""; Fill(); panel.ScrollToTop(); }
+    bool whiskerPage;
+    void Tab(int i) { whiskerPage=false; CloseTool(); tab = i; form = ""; Fill(); panel.ScrollToTop(); }
 
     void Tick(object o, EventArgs e)
     {
-        var now = ((RenderingEventArgs)e).RenderingTime; if (now == last || WindowState == WindowState.Minimized) return;
+        var now = ((RenderingEventArgs)e).RenderingTime; if ((now-last).TotalMilliseconds < 25 || WindowState == WindowState.Minimized) return;
         float dt = last == TimeSpan.Zero ? 1 / 60f : M.clamp((float)(now - last).TotalSeconds, 0.001f, 0.05f); last = now;
-        anim.gait = act == Act.run ? 2.7f : 1.5f; anim.step(dt);
-        if (act.Duration() != null && anim.finished) Play(Act.idle);
-        double z = 436 / 240.0 * VisualTreeHelper.GetDpi(this).DpiScaleX; int w = (int)(240 * z), h = (int)(220 * z);
+        StepPreview(dt);
+        double z = Math.Min(1.82,436 / 240.0 * VisualTreeHelper.GetDpi(this).DpiScaleX); int w = (int)(240 * z), h = (int)(220 * z);
         if (canvas == null || canvas.w != w) { canvas?.Dispose(); canvas = new Surface(w, h); frame = new WriteableBitmap(w, h, 96, 96, PixelFormats.Pbgra32, null); stage.Source = frame; }
-        Still.Live(canvas, anim, model.Current, (float)z, 0, 0, bones);
+        anim.touch=0;
+        if(stage.IsMouseOver && model.Current.whiskers && model.Current.animal==Animal.cat) {
+            var mouse=Mouse.GetPosition(stage);
+            anim.touchX=(float)(mouse.X*240/436);anim.touchY=(float)(220-mouse.Y*220/400);
+            anim.touch=Mouse.LeftButton==MouseButtonState.Pressed?1f:.65f;
+        }
+        Still.Live(canvas, anim, colourPreview ?? model.Current, (float)z, 0, 0, bones);
         Native.GdiFlush(); frame.WritePixels(new Int32Rect(0, 0, w, h), canvas.bits, w * h * 4, w * 4);
     }
 
@@ -217,31 +282,27 @@ sealed class Studio : Window
         return thumbs[s.Key] = Source(ThumbPicture(s, 144));
     }
 
+    PlaySlider pendingSlider;
+    void FinishSlide(object sender, MouseEventArgs args)
+    {
+        ((PlaySlider)sender).LostMouseCapture -= FinishSlide; pendingSlider = null;
+        Refresh();
+    }
     void Refresh()
     {
         var s = model.Current; power.IsChecked = model.set.enabled; power.Words.Text = L(model.set.enabled ? "state.on" : "state.off"); power.Redraw();
         foreach (var b in looks) { bool on = (string)b.Tag == "yarn" == Toy.Yarn(model); var f = (Border)b.Content; f.Background = on ? Brushes.White : Brushes.Transparent; f.Child.InvalidateVisual(); AutomationProperties.SetName(b, L("look.title") + ": " + L("look." + b.Tag)); AutomationProperties.SetItemStatus(b, on ? L("state.on") : ""); }
-        delete.Visibility = s.IsBuiltin ? Visibility.Collapsed : Visibility.Visible; bone.IsEnabled = s.animal != Animal.picture;
-        Colours(); string face = s.Key + model.set.look; if (shown != face) { shown = face; badge.Source = Source(Still.Badge(s, 72)); sign.Stop(); sign.Start(); }
-        var list = model.custom.AsEnumerable().Reverse().Concat(Skin.Builtins).ToList(); string now = model.set.look + s.id + string.Join("\n", list.Select(x => x.Key));
-        if (listed != now)
-        {
-            listed = now; gallery.Children.Clear(); Button on = null;
-            foreach (var x in list)
-            {
-                var c = new StackPanel { Width = 78 }; c.Children.Add(new Image { Source = Thumb(x), Width = 72, Height = 72 });
-                c.Children.Add(new TextBlock { Text = x.Title, FontSize = 11.5, TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = x.id == s.id ? FontWeights.Bold : FontWeights.Normal, Foreground = x.id == s.id ? Ink : Dark });
-                var b = new Button { Content = c, Style = (System.Windows.Style)Look["tile"], Margin = new Thickness(0, 0, 8, 0), Background = x.id == s.id ? Gold : Card }; AutomationProperties.SetName(b, x.Title);
-                string id = x.id; b.Click += (o, e) => model.Select(id); gallery.Children.Add(b); if (x.id == s.id) on = b;
-            }
-            on?.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => { if (on.IsDescendantOf(shelf)) on.BringIntoView(); }));
+        bone.IsEnabled = s.animal != Animal.picture;
+        rotate.Visibility = bone.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
+        // During slider drags the stage follows every step. Rebuild the shelf once on release.
+        if (System.Windows.Input.Mouse.Captured is PlaySlider held && held.IsMouseCaptured) {
+            if (pendingSlider != held) { pendingSlider = held; held.LostMouseCapture += FinishSlide; }
+            return;
         }
+        Colours(); string face = s.Key + model.set.look; if (shown != face) { shown = face; badge.Source = Source(Still.Badge(s, 72)); sign.Stop(); sign.Start(); }
+        RefreshShelf();
         Fill();
-    }
-    void AskDelete()
-    {
-        var s = model.Current;
-        if (System.Windows.MessageBox.Show(this, L("delete.ask", "name", s.Title) + " " + L("delete.warning"), L("delete.title"), MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK) model.Remove(s);
+        RefreshTool();
     }
 
     // ---- the form on the right. It is only rebuilt when different rows are needed, so typing keeps its place.
@@ -249,14 +310,25 @@ sealed class Studio : Window
     void Fill()
     {
         var s = model.Current;
-        bool pic = s.animal == Animal.picture; int open = pic && tab > 0 && tab < 4 ? 0 : tab; card.Background = Toy.B(Toy.Card(model));
-        for (int i = 0; i < tabs.Length; i++) { var b = (Border)tabs[i].Content; b.Background = Toy.B(i == open ? Toy.Accent(model) : Toy.Card(model)); b.Child.InvalidateVisual(); tabs[i].Visibility = pic && i > 0 && i < 4 ? Visibility.Collapsed : Visibility.Visible; AutomationProperties.SetName(tabs[i], L(Names[i, 0])); AutomationProperties.SetItemStatus(tabs[i], i == open ? L("state.on") : ""); }
-        string need = open == 5 ? "cursor " + model.set.look : $"{open} {model.set.look} {s.animal} {s.pattern == Pattern.solid} {s.accessory == Accessory.none}";
+        bool pic = s.animal == Animal.picture; int open = (pic && tab > 0 && tab < 4) || (tab == 6 && pic) ? 0 : tab; card.Background = Toy.B(Toy.Card(model));
+        for (int i = 0; i < tabs.Length; i++) { var b = (Border)tabs[i].Content; b.Background = Toy.B(i == open ? Toy.Accent(model) : Toy.Card(model)); b.Child.InvalidateVisual(); tabs[i].Visibility = (pic && i > 0 && i < 4) || (i==6 && pic) ? Visibility.Collapsed : Visibility.Visible; AutomationProperties.SetName(tabs[i], L(Names[i, 0])); AutomationProperties.SetItemStatus(tabs[i], i == open ? L("state.on") : ""); }
+        string need = open == 5 ? "cursor " + model.set.look : $"{open} {model.set.look} {s.animal} {s.pattern == Pattern.solid} {s.ThirdColour} {s.accessory == Accessory.none}";
         if (need != form)
         {
             string was = Keyboard.FocusedElement is FrameworkElement k && side.IsAncestorOf(k) ? AutomationProperties.GetName(k) : ""; form = need; side.Children.Clear(); updates.Clear();
             side.Children.Add(new TextBlock { Text = L(Names[open, 0]), FontSize = 15, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 10) });
-            if (open == 5) CursorForm(); else StyleForm(s, open);
+            if (open == 5) CursorForm(); else if(open==6) CoatForm();
+            else if(open==1 && s.animal==Animal.cat) {
+                var row=new UniformGrid { Rows=1, Margin=new Thickness(0,0,0,10) };
+                void Switch(bool value) {
+                    if(whiskerPage==value)return;
+                    whiskerPage=value;form="";Fill();panel.ScrollToTop();
+                }
+                row.Children.Add(ToolButton("face.main",()=>Switch(false),!whiskerPage));
+                row.Children.Add(ToolButton("edit.whiskers",()=>Switch(true),whiskerPage));
+                side.Children.Add(row);
+                if(whiskerPage) WhiskerForm();else StyleForm(s,open);
+            } else StyleForm(s, open);
             if (was != "") Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => Inside(side).FirstOrDefault(x => x.Focusable && AutomationProperties.GetName(x) == was)?.Focus()));
         }
         filling = true; foreach (var u in updates) u(s); filling = false;
@@ -301,7 +373,8 @@ sealed class Studio : Window
     {
         var line = new StackPanel { Orientation = Orientation.Horizontal }; var dots = new List<Tuple<Button, Pic, string>>();
         var ring = new Pic(27, 27, (g, z) => { for (int i = 0; i < 24; i++) { double a = i * Math.PI / 12, b = a + 0.3; g.DrawGeometry(Hue(i * 15), null, Toy.Shape(new Point(13.5, 13.5), true, c => { c.LineTo(new Point(13.5 + 13.5 * Math.Sin(a), 13.5 - 13.5 * Math.Cos(a)), true, true); c.LineTo(new Point(13.5 + 13.5 * Math.Sin(b), 13.5 - 13.5 * Math.Cos(b)), true, true); })); } g.DrawEllipse(Toy.B(get(model.Current)), new Pen(Brushes.White, 1.5), new Point(13.5, 13.5), 8.5, 8.5); });
-        var any = Bare(ring, () => { using (var d = new System.Windows.Forms.ColorDialog { FullOpen = true, Color = Skin.Rgb(get(model.Current)) }) if (d.ShowDialog(new Owner(this)) == System.Windows.Forms.DialogResult.OK) { string h = Skin.Hex(d.Color.R, d.Color.G, d.Color.B); model.Edit(s => put(s, h)); } });
+        var any = Bare(ring, () => ChooseColour(t,get,put));
+        any.Tag="palette";
         any.ToolTip = L("edit.anyColour"); AutomationProperties.SetName(any, t + ": " + L("edit.anyColour")); line.Children.Add(any);
         foreach (var h in Paints)
         {
@@ -311,7 +384,7 @@ sealed class Studio : Window
         updates.Add(s => { ring.InvalidateVisual(); foreach (var d in dots) { d.Item2.InvalidateVisual(); AutomationProperties.SetItemStatus(d.Item1, string.Equals(get(s), d.Item3, StringComparison.OrdinalIgnoreCase) ? L("state.on") : ""); } }); Row(t, line);
     }
     static Brush Hue(int h) { double x = 1 - Math.Abs(h / 60.0 % 2 - 1); byte A(double v) => (byte)(255 * v); var c = h < 60 ? Color.FromRgb(255, A(x), 0) : h < 120 ? Color.FromRgb(A(x), 255, 0) : h < 180 ? Color.FromRgb(0, 255, A(x)) : h < 240 ? Color.FromRgb(0, A(x), 255) : h < 300 ? Color.FromRgb(A(x), 0, 255) : Color.FromRgb(255, 0, A(x)); return new SolidColorBrush(c); }
-    sealed class Owner : System.Windows.Forms.IWin32Window { readonly Window w; public Owner(Window w) { this.w = w; } public IntPtr Handle => new System.Windows.Interop.WindowInteropHelper(w).Handle; }
+
     PlaySwitch Check(string t, Func<bool> get, Action<bool> put)
     {
         var b = new PlaySwitch(model, t) { Margin = new Thickness(0, 0, 0, 7) }; b.Click += (o, e) => put(b.IsChecked == true);
@@ -322,8 +395,8 @@ sealed class Studio : Window
     {
         if (open == 0)
         {
-            Words(L("edit.name"), x => x.Title, (x, v) => { if (v != x.Title) x.name = v; });
-            var note = Note(L("edit.copyNote")); updates.Add(x => note.Visibility = x.IsBuiltin ? Visibility.Visible : Visibility.Collapsed);
+
+
             Pick(L("edit.character"), Skin.AnimalLabels, x => (int)x.animal, (x, i) => { var a = (Animal)i; if (x.word == Skin.Word(x.animal)) x.word = Skin.Word(a); if (a == Animal.fox) x.fluff = 2.4f; else if (x.animal == Animal.fox) x.fluff = 1; x.animal = a; }, (x, i) => { x.animal = (Animal)i; if (x.animal == Animal.picture && string.IsNullOrEmpty(x.imageFile) && string.IsNullOrEmpty(x.emoji)) x.emoji = "\U0001F438"; });
             if (s.animal == Animal.picture)
             {
@@ -331,21 +404,26 @@ sealed class Studio : Window
                 Note(L("edit.emojiNote"));
                 var b = Pill("edit.ownPicture", ChoosePicture, false); b.HorizontalAlignment = HorizontalAlignment.Left; b.Background = Toy.B("000000", 0.08); side.Children.Add(b); return;
             }
-            Pick(L("edit.pattern"), Skin.PatternLabels, x => (int)x.pattern, (x, i) => x.pattern = (Pattern)i);
+            Pick(L("edit.pattern"), Skin.PatternLabels, x => Array.IndexOf(Skin.Patterns, x.pattern), (x, i) => x.pattern = Skin.Patterns[i]);
             Tint(L("edit.mainColour"), x => x.fur, (x, v) => x.fur = v);
             if (s.pattern != Pattern.solid || s.animal == Animal.bear) Tint(L("edit.secondColour"), x => x.fur2, (x, v) => x.fur2 = v);
+            if (s.ThirdColour) Tint(L("edit.patches"), x => x.fur3, (x, v) => x.fur3 = v);
             Tint(L("edit.insideEars"), x => x.inner, (x, v) => x.inner = v);
         }
         else if (open == 1)
         {
-            Slide(L("edit.eyeSize"), "eyeSize", 0.6, 1.4, x => x.eyeSize, (x, v) => x.eyeSize = (float)v); Slide(L("edit.pupilSize"), "pupilSize", 0.3, 0.95, x => x.pupilSize, (x, v) => x.pupilSize = (float)v);
-            Tint(L("edit.eyes"), x => x.eye, (x, v) => x.eye = v); Tint(L("edit.pupils"), x => x.pupil, (x, v) => x.pupil = v);
+            Check(L("edit.natural"), () => model.Current.naturalEyes, v => model.Edit(x => x.naturalEyes = v));
+            Check(L("edit.restMouth"), () => model.Current.restingMouth, v => model.Edit(x => x.restingMouth = v));
+            Slide(L("edit.eyeSize"), "eyeSize", 0.6, 1.4, x => x.eyeSize, (x, v) => x.eyeSize = (float)v); Slide(L("edit.pupilSize"), "pupilSize", 0.3, 0.95, x => x.PupilScale, (x, v) => { if(x.naturalEyes) x.ovalSize=(float)v; else x.pupilSize=(float)v; });
+            Tint(L("edit.eyes"), x => x.EyeColour, (x, v) => { if(x.naturalEyes) x.iris=v; else x.eye=v; }); Tint(L("edit.pupils"), x => x.pupil, (x, v) => x.pupil = v);
             if (s.animal == Animal.cat || s.animal == Animal.bunny || s.animal == Animal.bear) Check(L("edit.nose"), () => model.Current.nose, v => model.Edit(x => x.nose = v));
         }
         else if (open == 2)
         {
-            Slide(L("edit.body"), "body", 0.8, 1.35, x => x.chub, (x, v) => x.chub = (float)v); Slide(L("edit.head"), "head", 0.8, 1.25, x => x.head, (x, v) => x.head = (float)v);
-            Slide(L("edit.ears"), "ears", 0.5, 1.5, x => x.ears, (x, v) => x.ears = (float)v); Slide(L("edit.tail"), "tail", 0.4, 1.3, x => x.tail, (x, v) => x.tail = (float)v);
+            Slide(L("edit.body"), "body", 0.8, 1.35, x => x.chub, (x, v) => x.chub = (float)v); Slide(L("edit.plump"), "plump", 0, 1, x => x.plump, (x, v) => x.plump = (float)v);
+            Slide(L("edit.head"), "head", 0.8, 1.25, x => x.head, (x, v) => x.head = (float)v);
+            Slide(L("edit.ears"), "ears", 0.5, 1.5, x => x.ears, (x, v) => x.ears = (float)v); if (s.animal == Animal.cat) Slide(L("edit.fold"), "fold", 0, 1, x => x.fold, (x, v) => x.fold = (float)v);
+            Slide(L("edit.tail"), "tail", 0.4, 1.3, x => x.tail, (x, v) => x.tail = (float)v);
             if (s.animal != Animal.bunny && s.animal != Animal.bear) Slide(L("edit.fluff"), "fluff", 0.8, 3, x => x.fluff, (x, v) => x.fluff = (float)v);
         }
         else if (open == 3)
@@ -360,12 +438,59 @@ sealed class Studio : Window
         }
     }
     static string Last(string v) { var e = System.Globalization.StringInfo.GetTextElementEnumerator(v); string l = ""; while (e.MoveNext()) { var t = e.GetTextElement(); l = l.EndsWith("\u200D") || t == "\uFE0F" || t == "\u200D" || t.StartsWith("\u200D") ? l + t : t; } return l; }
-    void ChoosePicture()
+    void ChoosePicture() => PickFile(FileTask.Picture, path => {
+        try { using(System.Drawing.Image.FromFile(path)) { } model.UsePicture(path); }
+        catch(Exception e) when(e is OutOfMemoryException || e is System.IO.IOException || e is UnauthorizedAccessException || e is ArgumentException || e is ExternalException) { Tell(L("picture.bad")); }
+    });
+
+    void WhiskerForm()
     {
-        var d = new Microsoft.Win32.OpenFileDialog { Title = L("picture.pick"), Filter = L("picture.files").Replace("|", "") + "|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.tif;*.tiff" };
-        if (d.ShowDialog(this) != true) return;
-        try { using (System.Drawing.Image.FromFile(d.FileName)) { } model.UsePicture(d.FileName); }
-        catch (Exception e) when (e is OutOfMemoryException || e is System.IO.IOException || e is UnauthorizedAccessException) { System.Windows.MessageBox.Show(this, L("picture.bad"), "Cat Cursor"); }
+        Check(L("whisk.show"),()=>model.Current.whiskers,v=>model.EditWhiskers(s=>s.whiskers=v));
+        int start=side.Children.Count;
+        Slide(L("whisk.length"),"whiskers",.45,1.94,s=>s.whiskerLength,v=>model.EditWhiskers(s=>s.whiskerLength=(float)v));
+        Slide(L("whisk.width"),"hairWidth",.35,2.1,s=>s.whiskerWidth,v=>model.EditWhiskers(s=>s.whiskerWidth=(float)v));
+        Slide(L("whisk.spring"),"hairSpring",0,1,s=>s.whiskerSpring,v=>model.EditWhiskers(s=>s.whiskerSpring=(float)v));
+        var reset=ToolButton("whisk.reset",()=>model.EditWhiskers(Whiskers.Reset),false);
+        reset.HorizontalAlignment=HorizontalAlignment.Left; reset.Margin=new Thickness(0,3,0,9);
+        side.Children.Add(reset);Note(L("whisk.hint"));
+        EnabledGroup(start,s=>s.whiskers);
+    }
+
+    void CoatForm()
+    {
+        Check(L("coat.show"),()=>model.Current.coatOn,v=>model.EditCoat(s=>s.coatOn=v));
+        int start=side.Children.Count;
+        Slide(L("coat.length"),"coatLength",0,1,s=>s.coatLength,v=>model.EditCoat(s=>s.coatLength=(float)v));
+        Slide(L("coat.density"),"coatDensity",0,1,s=>s.coatDensity,v=>model.EditCoat(s=>s.coatDensity=(float)v));
+        Slide(L("coat.loft"),"coatLoft",0,1,s=>s.coatLoft,v=>model.EditCoat(s=>s.coatLoft=(float)v));
+        Slide(L("coat.softness"),"coatSoftness",0,1,s=>s.coatSoftness,v=>model.EditCoat(s=>s.coatSoftness=(float)v));
+        Slide(L("coat.variation"),"coatVariation",0,1,s=>s.coatVariation,v=>model.EditCoat(s=>s.coatVariation=(float)v));
+        Slide(L("coat.motion"),"coatMotion",0,1,s=>s.coatMotion,v=>model.EditCoat(s=>s.coatMotion=(float)v));
+        var reset=ToolButton("coat.reset",()=>model.EditCoat(Coat.Reset),false);
+        reset.HorizontalAlignment=HorizontalAlignment.Left;reset.Margin=new Thickness(0,3,0,9);
+        side.Children.Add(reset);
+        EnabledGroup(start,s=>s.coatOn);
+    }
+
+    void EnabledGroup(int start, Func<Style,bool> enabled)
+    {
+        var group=new StackPanel();
+        while(side.Children.Count>start) {
+            var child=side.Children[start];side.Children.RemoveAt(start);group.Children.Add(child);
+        }
+        side.Children.Add(group);
+        bool? previous=null;
+        updates.Add(s=>{
+            bool on=enabled(s);if(previous==on)return;
+            group.IsEnabled=on;
+            double target=on?1:.38;
+            var was=group.Opacity;group.BeginAnimation(OpacityProperty,null);group.Opacity=target;
+            if(previous.HasValue && Toy.Moves)
+                group.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(was,target,TimeSpan.FromMilliseconds(180)){
+                    FillBehavior=System.Windows.Media.Animation.FillBehavior.Stop,
+                    EasingFunction=new System.Windows.Media.Animation.QuadraticEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseOut}});
+            previous=on;
+        });
     }
 
     void CursorForm()
@@ -379,7 +504,7 @@ sealed class Studio : Window
         Check(L("cursor.typing"), () => c.hideTyping, v => { c.hideTyping = v; model.SaveSoon(); }); Check(L("cursor.naps"), () => c.naps, v => { c.naps = v; model.SaveSoon(); }); Line();
         Check(L("cursor.sounds"), () => c.sounds, v => { c.sounds = v; vol.IsEnabled = v; model.SaveSoon(); model.Sound(Act.meow); });
         vol = Level(L("cursor.volume"), "volume", 0.05, 1, () => c.soundVolume, v => { c.soundVolume = v; model.Sound(Act.meow); }); vol.IsEnabled = c.sounds; Line();
-        Check(L("cursor.login"), () => model.AtLogin, v => { try { model.AtLogin = v; } catch (Exception e) when (e is UnauthorizedAccessException || e is System.Security.SecurityException) { System.Windows.MessageBox.Show(this, L("cursor.loginRefused", "reason", e.Message), "Cat Cursor"); } Fill(); }); Line();
+        Check(L("cursor.login"), () => model.AtLogin, v => { try { model.AtLogin = v; } catch (Exception e) when (e is UnauthorizedAccessException || e is System.Security.SecurityException) { Tell(L("cursor.loginRefused", "reason", e.Message)); } Fill(); }); Line();
         Head(L("cursor.reactsTitle"));
         Note(string.Join("\n", new[] { "click", "drag", "scroll", "volume", "gentle", "hard", "opening", "alone" }.Select(k => L("reacts." + k))));
         Note(L("cursor.shortcut", "keys", "Ctrl + Alt + Shift + C"));
@@ -413,8 +538,8 @@ sealed class Studio : Window
     public static int Count(FrameworkElement e, string tag) => Inside(e).Count(x => x is Button && (x.Tag as string) == tag);
     public void OpenTab(int i) => Tab(i);
     public void Dress(string look) { foreach (var b in looks) if ((string)b.Tag == look) b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); }
-    public void OpenLanguages(bool open) { if (open) globe.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); else talk.IsOpen = false; }
-    public bool LanguagesOpen => talk.IsOpen;
+    public void OpenLanguages(bool open) { if (open) globe.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); else CloseTool(); }
+    public bool LanguagesOpen => toolKind=="languages";
     /// For the tests: presses every tile, colour and switch, and moves every slider of a tab. Returns how many.
     public int ClickForm(int i)
     {
